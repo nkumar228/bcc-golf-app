@@ -1209,7 +1209,9 @@ the spirit, intent, and fairness of league competition.</p>
       <div class="plays-opts gps-admin-switch">
         <label class="plays-opt"><input type="checkbox" id="adminTools"> Admin tools (tee, green edge, target spot)</label></div>
       <div class="plays-opts">
-        <label class="plays-opt"><input type="checkbox" id="playsOn"> Plays like (elevation)</label></div>
+        <label class="plays-opt"><input type="checkbox" id="playsOn"> Plays like (elevation)</label>
+        <label class="plays-opt" id="watchOpt" hidden><input type="checkbox" id="watchOn"> Send to my watch</label></div>
+      <p class="wind-line" id="watchNote" hidden></p>
       <p class="wind-line" id="windLine" hidden></p>
       <p class="gps-msg" id="gpsMsg">Yardages to the green from where you stand.</p>
       <div class="gps-ask" id="gpsAskBox" hidden><p id="gpsAskMsg"></p><button class="btn" id="gpsAsk" type="button">Allow location</button></div>
@@ -2625,6 +2627,7 @@ const WEEKS = [{"e":1,"d":"4/21/2026","c":"Front","note":"","rain":false,"p":[["
       else { el.textContent = "—"; el.classList.remove("on"); pl.textContent = ""; }
     };
     set("dF", "f"); set("dM", "m"); set("dB", "b");
+    if (window.GPSWatch && location.hash === "#gps") GPSWatch.send(s);
     const tgt = s.m || s.f || s.b;
     $("windLine").hidden = !(windOn && fix && tgt); if (windOn && fix && tgt) $("windLine").textContent = windText(tgt);
     const mapped = ["f", "m", "b"].filter(k => s[k]);
@@ -2717,8 +2720,56 @@ const WEEKS = [{"e":1,"d":"4/21/2026","c":"Front","note":"","rain":false,"p":[["
       ask(err.code === 1);
     }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
   }
+  // Send to my watch (Nitin 2026-12-09): Fitbit and other watches show phone notifications, so while the GPS tab is open
+  // the app keeps one notification updated with the hole and front / middle / back. Per phone, off by default.
+  // The screen is kept on while it runs, because phones pause the page (and its GPS) when the screen locks.
+  const canNotify = "Notification" in window && "serviceWorker" in navigator;
+  let watchOn = canNotify && (() => { try { return localStorage.getItem("bcc-watch") === "1"; } catch (e) { return false; } })();
+  let wake = null, lastSent = null, watchTimer = null;
+  $("watchOpt").hidden = !canNotify; $("watchOn").checked = watchOn;
+  const watchNote = t => { $("watchNote").hidden = !t; $("watchNote").textContent = t || ""; };
+  async function keepAwake(on) {
+    try {
+      if (on && !wake && "wakeLock" in navigator) { wake = await navigator.wakeLock.request("screen"); wake.addEventListener("release", () => { wake = null; }); }
+      if (!on && wake) { await wake.release(); wake = null; }
+    } catch (e) {}
+  }
+  async function clearWatch() {
+    lastSent = null; clearTimeout(watchTimer);
+    try { const r = await navigator.serviceWorker.ready; (await r.getNotifications({ tag: "bcc-yards" })).forEach(n => n.close()); } catch (e) {}
+  }
+  // Sends when the hole changes or the middle moves 3+ yards, no more than every 10 seconds.
+  async function sendWatch(s) {
+    if (!watchOn || !fix || !s.m || Notification.permission !== "granted") return;
+    const y = k => s[k] ? Math.round(dist(fix, s[k])) : "–", h = holeNo(), m = y("m"), now = Date.now();
+    if (lastSent && lastSent.h === h && Math.abs(lastSent.m - m) < 3) return;
+    if (lastSent && lastSent.h === h && now - lastSent.at < 10000) { // too soon: send the latest once the 10 seconds are up
+      clearTimeout(watchTimer); watchTimer = setTimeout(() => { if (location.hash === "#gps") sendWatch(spotsFrom(holeNo(), fix)); }, 10000 - (now - lastSent.at) + 50); return;
+    }
+    clearTimeout(watchTimer);
+    lastSent = { h, m, at: now };
+    try {
+      const r = await navigator.serviceWorker.ready;
+      await r.showNotification(`Hole ${h} · ${m} middle`, { body: `Front ${y("f")} · Middle ${m} · Back ${y("b")}`, tag: "bcc-yards", renotify: true, silent: true, icon: "icons/icon-192.png", badge: "icons/icon-192.png", data: { url: "./#gps" } });
+    } catch (e) {}
+  }
+  $("watchOn").onchange = async () => {
+    watchOn = $("watchOn").checked;
+    if (watchOn && Notification.permission !== "granted") {
+      const p = await Notification.requestPermission().catch(() => "denied");
+      if (p !== "granted") { watchOn = false; $("watchOn").checked = false; watchNote("Notifications are blocked for this app. Allow them in the phone's settings, then try again."); return; }
+    }
+    try { localStorage.setItem("bcc-watch", watchOn ? "1" : "0"); } catch (e) {}
+    watchNote(watchOn ? "Your watch gets the yardages as a notification. Keep this tab open; the screen stays on. On a Fitbit, allow notifications from Chrome in the Fitbit / Google Health app." : "");
+    if (watchOn) { keepAwake(true); render(); } else { keepAwake(false); clearWatch(); }
+  };
+  if (watchOn) watchNote("Your watch gets the yardages as a notification. Keep this tab open; the screen stays on.");
+  window.addEventListener("hashchange", () => { if (location.hash !== "#gps") { keepAwake(false); clearWatch(); } });
+  document.addEventListener("visibilitychange", () => { if (watchOn && location.hash === "#gps" && document.visibilityState === "visible") keepAwake(true); });
+  window.GPSWatch = { send: sendWatch, awake: () => keepAwake(watchOn) };
+
   // Start when the GPS tab opens (if the switch is on); stop when leaving it or when the app goes to the background.
-  const sync = () => { if (location.hash === "#gps" && document.visibilityState === "visible") { start(); getWind(); } else stop(); };
+  const sync = () => { if (location.hash === "#gps" && document.visibilityState === "visible") { start(); getWind(); if (window.GPSWatch) GPSWatch.awake(); } else stop(); };
   window.addEventListener("hashchange", sync); document.addEventListener("visibilitychange", sync);
   sync();
 
