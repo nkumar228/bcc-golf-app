@@ -1,0 +1,19 @@
+<svg class="background">
+  <text id="hole" x="50%" y="44" class="hole">HOLE 1</text>
+  <text id="info" x="50%" y="74" class="info">PAR 4</text>
+
+  <text x="50%" y="104" class="label">BACK</text>
+  <text id="back" x="50%" y="146" class="side">--</text>
+
+  <text id="mid" x="50%" y="236" class="mid">--</text>
+
+  <text id="front" x="50%" y="282" class="side">--</text>
+  <text x="50%" y="302" class="label">FRONT</text>
+
+  <text id="gps" x="50%" y="326" class="gps">Waiting for GPS</text>
+
+  <text x="18" y="190" class="arrow">&lt;</text>
+  <text x="100%-18" y="190" class="arrow">&gt;</text>
+  <rect id="prev" x="0" y="0" width="30%" height="100%" opacity="0" pointer-events="visible" />
+  <rect id="next" x="70%" y="0" width="30%" height="100%" opacity="0" pointer-events="visible" />
+</svg>
